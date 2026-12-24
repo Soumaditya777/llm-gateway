@@ -1,0 +1,84 @@
+# Docker Compose provider catalog: two independent Ollama instances + optional hosted providers.
+providers:
+  - name: ollama-primary
+    type: ollama
+    base_url: http://ollama-primary:11434
+    priority: 10
+    connect_timeout_seconds: 5
+    read_timeout_seconds: 90
+    config:
+      keep_alive: 5m
+      options:
+        num_ctx: 4096
+
+  - name: ollama-secondary
+    type: ollama
+    base_url: http://ollama-secondary:11434
+    priority: 20
+    connect_timeout_seconds: 5
+    read_timeout_seconds: 90
+    config:
+      keep_alive: 5m
+      options:
+        num_ctx: 4096
+
+  # Hosted providers are disabled until you set enabled: true and export the key env var.
+  - name: openai
+    type: openai
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY
+    enabled: false
+    priority: 30
+    config:
+      api_style: chat_completions
+
+  - name: anthropic
+    type: anthropic
+    base_url: https://api.anthropic.com
+    api_key_env: ANTHROPIC_API_KEY
+    enabled: false
+    priority: 40
+    config:
+      api_version: "2023-06-01"
+
+  - name: gemini
+    type: gemini
+    base_url: https://generativelanguage.googleapis.com
+    api_key_env: GEMINI_API_KEY
+    enabled: false
+    priority: 50
+    config:
+      api_version: v1beta
+
+models:
+  - model_name: llama3.2:1b
+    provider: ollama-primary
+    provider_model: llama3.2:1b
+    priority: 10
+  - model_name: llama3.2:1b
+    provider: ollama-secondary
+    provider_model: llama3.2:1b
+    priority: 10
+
+  - model_name: qwen2.5:0.5b
+    provider: ollama-primary
+    provider_model: qwen2.5:0.5b
+    priority: 10
+  - model_name: qwen2.5:0.5b
+    provider: ollama-secondary
+    provider_model: qwen2.5:0.5b
+    priority: 10
+
+  # To route to hosted models, enable the provider above and add mappings, e.g.:
+  # - model_name: gpt-4o-mini
+  #   provider: openai
+  #   provider_model: gpt-4o-mini
+  #   priority: 10
+  # - model_name: claude-3-5-haiku-latest
+  #   provider: anthropic
+  #   provider_model: claude-3-5-haiku-latest
+  #   priority: 10
+  # - model_name: gemini-2.0-flash
+  #   provider: gemini
+  #   provider_model: gemini-2.0-flash
+  #   priority: 10

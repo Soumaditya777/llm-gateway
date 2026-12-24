@@ -1,0 +1,27 @@
+# VCS / local tooling
+.git
+.gitignore
+.venv
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+.local
+
+# Secrets and local env (images take explicit runtime env vars)
+.env
+.env.*
+!.env.example
+
+# Local runtime artifacts
+*.log
+*.pid
+__pycache__
+*.py[cod]
+*.egg-info
+build
+dist
+
+# Tests and developer docs are not required at runtime
+tests

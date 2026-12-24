@@ -1,0 +1,184 @@
+name: llm-gateway
+
+x-ollama-common: &ollama-common
+  image: ollama/ollama:0.5.7
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+    interval: 10s
+    timeout: 5s
+    retries: 12
+    start_period: 10s
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gateway
+      POSTGRES_PASSWORD: gateway
+      POSTGRES_DB: llm_gateway
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gateway -d llm_gateway"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 3s
+
+  ollama-primary:
+    <<: *ollama-common
+    ports:
+      - "${OLLAMA_PRIMARY_PORT:-11434}:11434"
+    volumes:
+      - ollama_primary_data:/root/.ollama
+    environment:
+      OLLAMA_KEEP_ALIVE: 5m
+      OLLAMA_NUM_PARALLEL: "2"
+
+  ollama-secondary:
+    <<: *ollama-common
+    ports:
+      - "${OLLAMA_SECONDARY_PORT:-11435}:11434"
+    volumes:
+      - ollama_secondary_data:/root/.ollama
+    environment:
+      OLLAMA_KEEP_ALIVE: 5m
+      OLLAMA_NUM_PARALLEL: "2"
+
+  # One-shot jobs that make sure both Ollama instances have the catalog models.
+  ollama-pull-primary:
+    image: ollama/ollama:0.5.7
+    depends_on:
+      ollama-primary:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama-primary:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        ollama pull llama3.2:1b
+        ollama pull qwen2.5:0.5b
+    restart: "no"
+
+  ollama-pull-secondary:
+    image: ollama/ollama:0.5.7
+    depends_on:
+      ollama-secondary:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama-secondary:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        ollama pull llama3.2:1b
+        ollama pull qwen2.5:0.5b
+    restart: "no"
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: llm-gateway:local
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ollama-pull-primary:
+        condition: service_completed_successfully
+      ollama-pull-secondary:
+        condition: service_completed_successfully
+    environment:
+      APP_NAME: llm-gateway
+      ENVIRONMENT: docker
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql+asyncpg://gateway:gateway@postgres:5432/llm_gateway
+      REDIS_URL: redis://redis:6379/0
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-dev-admin-key-change-me}
+      PROVIDERS_CONFIG_PATH: /app/config/providers.docker.yaml
+      SYNC_PROVIDER_CONFIG_ON_STARTUP: "true"
+      STARTUP_HEALTH_CHECK: "true"
+      BACKGROUND_TASKS_ENABLED: "true"
+      OTEL_TRACING_ENABLED: ${OTEL_TRACING_ENABLED:-false}
+      OTEL_SERVICE_NAME: llm-gateway
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_TRACES_SAMPLER_RATIO: ${OTEL_TRACES_SAMPLER_RATIO:-1.0}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    # Apply schema migrations before starting the API process.
+    command:
+      - /bin/sh
+      - -c
+      - alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8080 --proxy-headers --forwarded-allow-ips '*'
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./config:/app/config:ro
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    depends_on:
+      gateway:
+        condition: service_healthy
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
+    volumes:
+      - ./config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./config/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/llm-gateway-dashboard.json
+    volumes:
+      - ./config/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./config/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+
+volumes:
+  postgres_data:
+  redis_data:
+  ollama_primary_data:
+  ollama_secondary_data:
+  prometheus_data:
+  grafana_data:

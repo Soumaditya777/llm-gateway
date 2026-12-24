@@ -1,0 +1,47 @@
+groups:
+  - name: llm-gateway
+    rules:
+      - alert: LLMGatewayCircuitBreakerOpen
+        expr: llm_gateway_circuit_breaker_state == 2
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Circuit breaker open for {{ $labels.provider }} / {{ $labels.model }}"
+          description: "All traffic for this provider/model is being skipped and failed over until the recovery timeout elapses."
+
+      - alert: LLMGatewayHighProviderErrorRate
+        expr: sum by (provider, model, error_type) (rate(llm_gateway_provider_errors_total[5m])) > 0.5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated provider errors for {{ $labels.provider }} / {{ $labels.model }}"
+          description: "Provider error type {{ $labels.error_type }} is firing more than 0.5 times per second."
+
+      - alert: LLMGatewayFallbacksExhausted
+        expr: sum by (provider, reason) (increase(llm_gateway_fallback_exhausted_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Provider fallback exhausted ({{ $labels.provider }})"
+          description: "Requests are failing after trying all provider candidates."
+
+      - alert: LLMGatewayBudgetNearExhaustion
+        expr: llm_gateway_budget_utilization > 90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Team {{ $labels.team_id }} has used over 90% of its monthly token budget"
+          description: "Increase the team's monthly_token_budget or investigate unexpected usage."
+
+      - alert: LLMGatewayRateLimitSpike
+        expr: sum by (team_id, scope) (rate(llm_gateway_rate_limit_exceeded_total[5m])) > 0.5
+        for: 5m
+        labels:
+          severity: info
+        annotations:
+          summary: "Sustained rate limiting for team {{ $labels.team_id }} ({{ $labels.scope }})"
+          description: "Requests are being rejected by the distributed rate limiter."

@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# Local secrets and environment
+.env
+.env.*
+!.env.example
+
+# Local runtime data (used by developers running the stack without Docker)
+.local/
+*.log
+*.pid
+
+# OS
+.DS_Store
